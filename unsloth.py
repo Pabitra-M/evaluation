@@ -36,8 +36,8 @@ OUTPUT_COLUMN = "answer"
 # How much training data to use as test set (0.15 = 15%)
 TEST_SPLIT = 0.15
 
-# Max samples to evaluate (keep low for speed; None = all)
-MAX_EVAL_SAMPLES = 50
+# Max samples to evaluate (None = use full dataset)
+MAX_EVAL_SAMPLES = None
 
 # Generation settings
 MAX_NEW_TOKENS = 256
@@ -169,8 +169,11 @@ def main():
     model, tokenizer, device = load_lora_model(BASE_MODEL, LORA_PATH)
 
     examples = load_eval_data(TRAIN_DATA_PATH, INPUT_COLUMN, OUTPUT_COLUMN, TEST_SPLIT)
-    if MAX_EVAL_SAMPLES:
+
+    # Use full dataset when MAX_EVAL_SAMPLES is None
+    if MAX_EVAL_SAMPLES is not None:
         examples = examples[:MAX_EVAL_SAMPLES]
+
     print(f"Evaluating {len(examples)} samples...\n")
 
     preds, refs = [], []
