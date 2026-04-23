@@ -6,6 +6,7 @@ LoRA checkpoints need the BASE model + adapter loaded together via PEFT.
 """
 
 import json
+import csv
 import torch
 import numpy as np
 import nltk
@@ -14,6 +15,7 @@ from nltk.translate.bleu_score import corpus_bleu, SmoothingFunction
 from rouge_score import rouge_scorer
 from transformers import AutoTokenizer, AutoModelForCausalLM
 from peft import PeftModel
+from datasets import Dataset
 
 nltk.download("punkt",     quiet=True)
 nltk.download("punkt_tab", quiet=True)
@@ -33,9 +35,6 @@ TRAIN_DATA_PATH = str(BASE_DIR / "test.json")
 INPUT_COLUMN  = "question"
 OUTPUT_COLUMN = "answer"
 
-# How much training data to use as test set (0.15 = 15%)
-TEST_SPLIT = 0.15
-
 # Max samples to evaluate (None = use full dataset)
 MAX_EVAL_SAMPLES = None
 
@@ -48,7 +47,7 @@ TEMPERATURE    = 0.1
 
 # ─── Load base model + LoRA adapter ──────────────────────────────────────────
 def load_lora_model(base_model_id: str, lora_path: str):
-    print(f"Loading base model : {base_model_id}")
+    print(f"Loading base model  : {base_model_id}")
     print(f"Loading LoRA adapter: {lora_path}\n")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -72,46 +71,47 @@ def load_lora_model(base_model_id: str, lora_path: str):
     return model, tokenizer, device
 
 
-# ─── Load eval data (split from train) ───────────────────────────────────────
-def load_eval_data(data_path, input_col, output_col, test_split):
+# ─── Load eval data (no split — use full dataset) ────────────────────────────
+def load_eval_data(data_path, input_col, output_col):
     if data_path is None:
-        print("⚠️  TRAIN_DATA_PATH not set — using 5 demo examples.")
-        print("    Set TRAIN_DATA_PATH to your actual training file.\n")
+        print("⚠️  TRAIN_DATA_PATH not set — using 5 demo examples.\n")
         return [
-            {input_col: "What is the capital of France?",    output_col: "The capital of France is Paris."},
-            {input_col: "Explain gravity simply.",            output_col: "Gravity pulls objects toward each other."},
-            {input_col: "What is 2 + 2?",                    output_col: "2 + 2 equals 4."},
-            {input_col: "Name a planet in the solar system.", output_col: "Mars is a planet in the solar system."},
-            {input_col: "What is photosynthesis?",            output_col: "Photosynthesis is how plants make food using sunlight."},
+            {input_col: "What is the capital of France?",     output_col: "The capital of France is Paris."},
+            {input_col: "Explain gravity simply.",             output_col: "Gravity pulls objects toward each other."},
+            {input_col: "What is 2 + 2?",                     output_col: "2 + 2 equals 4."},
+            {input_col: "Name a planet in the solar system.",  output_col: "Mars is a planet in the solar system."},
+            {input_col: "What is photosynthesis?",             output_col: "Photosynthesis is how plants make food using sunlight."},
         ]
 
-    from datasets import load_dataset, Dataset
-
     ext = Path(data_path).suffix.lower()
+
     if ext == ".jsonl":
-        ds = load_dataset("json", data_files=data_path, split="train")
+        with open(data_path) as f:
+            data = [json.loads(line) for line in f]
     elif ext == ".json":
         with open(data_path) as f:
             data = json.load(f)
-        ds = Dataset.from_list(data if isinstance(data, list) else [data])
+        if not isinstance(data, list):
+            data = [data]
     elif ext == ".csv":
-        ds = load_dataset("csv", data_files=data_path, split="train")
+        with open(data_path) as f:
+            data = list(csv.DictReader(f))
     else:
         raise ValueError(f"Unsupported format: {ext}")
 
-    # Validate columns exist
+    ds = Dataset.from_list(data)
+
+    # Validate columns
     if input_col not in ds.column_names or output_col not in ds.column_names:
         raise KeyError(
-            f"Columns not found in dataset!\n"
+            f"Columns not found!\n"
             f"  Looking for : '{input_col}' and '{output_col}'\n"
             f"  Available   : {ds.column_names}\n"
             f"  Fix INPUT_COLUMN / OUTPUT_COLUMN in CONFIG to match."
         )
 
-    split = ds.train_test_split(test_size=test_split, seed=42)
-    test  = split["test"]
-    print(f"Dataset: {len(ds)} total | {len(test)} test samples\n")
-    return [{input_col: r[input_col], output_col: r[output_col]} for r in test]
+    print(f"Dataset: {len(ds)} total samples (no split — using all)\n")
+    return [{input_col: r[input_col], output_col: r[output_col]} for r in ds]
 
 
 # ─── Inference ────────────────────────────────────────────────────────────────
@@ -168,9 +168,8 @@ def compute_rouge(preds, refs):
 def main():
     model, tokenizer, device = load_lora_model(BASE_MODEL, LORA_PATH)
 
-    examples = load_eval_data(TRAIN_DATA_PATH, INPUT_COLUMN, OUTPUT_COLUMN, TEST_SPLIT)
+    examples = load_eval_data(TRAIN_DATA_PATH, INPUT_COLUMN, OUTPUT_COLUMN)
 
-    # Use full dataset when MAX_EVAL_SAMPLES is None
     if MAX_EVAL_SAMPLES is not None:
         examples = examples[:MAX_EVAL_SAMPLES]
 
