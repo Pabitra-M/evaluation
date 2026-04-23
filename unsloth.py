@@ -17,24 +17,21 @@ from peft import PeftModel
 
 nltk.download("punkt",     quiet=True)
 nltk.download("punkt_tab", quiet=True)
-from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
+
 # ═══════════════════════════════════════════════════════════════
 # CONFIG
 # ═══════════════════════════════════════════════════════════════
 
-# The BASE model your LoRA was trained on
-BASE_MODEL = "unsloth/Llama-3.2-3B-Instruct"
-# If you don't have internet / HuggingFace access, set this to
-# a local path where you downloaded the base model, e.g.:
-# BASE_MODEL = r"C:\Users\pabitra\models\Llama-3.2-3B-Instruct"
+BASE_MODEL      = "unsloth/Llama-3.2-3B-Instruct"
 
-LORA_PATH       = str(BASE_DIR / "model" / "unsloth_Llama-3.2-3B-Instruct_1776877202" / "checkpoint-30" )
+LORA_PATH       = str(BASE_DIR / "model" / "unsloth_Llama-3.2-3B-Instruct_1776877202" / "checkpoint-30")
 TRAIN_DATA_PATH = str(BASE_DIR / "test.json")
+
 # Column names in your dataset
-INPUT_COLUMN  = "instruction"  # or "prompt", "input", "question"
-OUTPUT_COLUMN = "output"       # or "response", "answer", "completion"
+INPUT_COLUMN  = "question"
+OUTPUT_COLUMN = "answer"
 
 # How much training data to use as test set (0.15 = 15%)
 TEST_SPLIT = 0.15
@@ -57,7 +54,7 @@ def load_lora_model(base_model_id: str, lora_path: str):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype  = torch.float16 if torch.cuda.is_available() else torch.float32
 
-    tokenizer = AutoTokenizer.from_pretrained(lora_path)  # adapter has tokenizer too
+    tokenizer = AutoTokenizer.from_pretrained(lora_path)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
@@ -81,11 +78,11 @@ def load_eval_data(data_path, input_col, output_col, test_split):
         print("⚠️  TRAIN_DATA_PATH not set — using 5 demo examples.")
         print("    Set TRAIN_DATA_PATH to your actual training file.\n")
         return [
-            {input_col: "What is the capital of France?",   output_col: "The capital of France is Paris."},
-            {input_col: "Explain gravity simply.",           output_col: "Gravity pulls objects toward each other."},
-            {input_col: "What is 2 + 2?",                   output_col: "2 + 2 equals 4."},
+            {input_col: "What is the capital of France?",    output_col: "The capital of France is Paris."},
+            {input_col: "Explain gravity simply.",            output_col: "Gravity pulls objects toward each other."},
+            {input_col: "What is 2 + 2?",                    output_col: "2 + 2 equals 4."},
             {input_col: "Name a planet in the solar system.", output_col: "Mars is a planet in the solar system."},
-            {input_col: "What is photosynthesis?",           output_col: "Photosynthesis is how plants make food using sunlight."},
+            {input_col: "What is photosynthesis?",            output_col: "Photosynthesis is how plants make food using sunlight."},
         ]
 
     from datasets import load_dataset, Dataset
@@ -102,8 +99,17 @@ def load_eval_data(data_path, input_col, output_col, test_split):
     else:
         raise ValueError(f"Unsupported format: {ext}")
 
-    split  = ds.train_test_split(test_size=test_split, seed=42)
-    test   = split["test"]
+    # Validate columns exist
+    if input_col not in ds.column_names or output_col not in ds.column_names:
+        raise KeyError(
+            f"Columns not found in dataset!\n"
+            f"  Looking for : '{input_col}' and '{output_col}'\n"
+            f"  Available   : {ds.column_names}\n"
+            f"  Fix INPUT_COLUMN / OUTPUT_COLUMN in CONFIG to match."
+        )
+
+    split = ds.train_test_split(test_size=test_split, seed=42)
+    test  = split["test"]
     print(f"Dataset: {len(ds)} total | {len(test)} test samples\n")
     return [{input_col: r[input_col], output_col: r[output_col]} for r in test]
 
@@ -212,9 +218,11 @@ def main():
             for ex, r, p, pr, rc, f1 in zip(examples, refs, preds, Ps, Rs, Fs)
         ]
     }
-    with open("eval_results.json", "w") as fp:
+
+    output_path = BASE_DIR / "eval_results.json"
+    with open(output_path, "w") as fp:
         json.dump(results, fp, indent=2)
-    print("\nDetailed results saved → eval_results.json")
+    print(f"\nDetailed results saved → {output_path}")
 
 
 if __name__ == "__main__":
